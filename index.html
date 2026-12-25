@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Distorted's Aim Trainer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%2311181c'/><circle cx='8' cy='8' r='4.5' fill='%23ffd23f'/></svg>">
+<style>
+  /* One rule for colour: yellow is the thing to aim at, in the range and in the menus. */
+  :root {
+    --ink: #11181c; --panel: rgb(17 24 28 / .93); --line: #33424a;
+    --paper: #eef0e8; --dim: #a9b6b9; --yellow: #ffd23f; --bad: #ff9a85;
+    font-size: clamp(13px, 1.85vh, 44px); color-scheme: dark;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body {
+    height: 100vh; overflow: hidden; background: #000; color: var(--paper); user-select: none;
+    font: 1rem/1.4 Bahnschrift, 'DIN Alternate', 'Segoe UI', sans-serif;
+  }
+  h1, h2, #drills b, #say, #points, #time { font-stretch: 75%; font-weight: 600; line-height: 1.05; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; text-align: left; }
+  :focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+
+  #view { position: fixed; inset: 0; margin: auto; }
+  #cross { position: fixed; inset: 0; margin: auto; pointer-events: none; }
+  #hurt { position: fixed; inset: 0; box-shadow: inset 0 0 9rem #d8371c; pointer-events: none; }
+  #hud {
+    position: fixed; top: 1rem; left: 50%; translate: -50%; pointer-events: none;
+    display: grid; grid-template-columns: 6rem 7rem 6rem; align-items: center; text-align: center;
+    background: var(--panel); padding: .3rem 0;
+  }
+  #time { font-size: 2.3rem; }
+  #say {
+    position: fixed; top: 5.4rem; left: 50%; translate: -50%; text-align: center; font-size: 2.3rem;
+    background: var(--panel); padding: .8rem 1.6rem; pointer-events: none;
+  }
+  #say:empty { display: none; }
+  #ammo { position: fixed; bottom: 1.4rem; left: 50%; translate: -50%; background: var(--panel); padding: .5rem 1.2rem; font-size: 1.3rem; pointer-events: none; }
+
+  #menu { position: fixed; inset: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: stretch; overflow: auto; }
+  #play, #setup { background: var(--panel); padding: 2.6rem 2.4rem 2rem; display: flex; flex-direction: column; }
+  #play { flex: 0 1 37rem; }
+  #setup { flex: 0 1 25rem; gap: 1.3rem; align-self: flex-end; }
+  h1 { font-size: 3.4rem; margin-bottom: 1.6rem; }
+  h2 { font-size: 2rem; }
+
+  .main { background: var(--yellow); color: var(--ink); padding: .9rem 1.2rem; font-size: 1.35rem; font-weight: 600; transition: background .12s; }
+  .main:hover { background: #ffe07a; }
+  .main small { display: block; font-size: .95rem; font-weight: 400; }
+  .plain { padding: .7rem 1.2rem; border: 1px solid var(--line); }
+  .plain:hover, #drills button:hover { background: #26343b; }
+
+  #drills { list-style: none; padding: 0; margin: 1.4rem -1.2rem; }
+  #drills button { width: 100%; padding: .75rem 1.2rem; display: grid; grid-template-columns: 6.2rem 1fr auto; gap: 1rem; align-items: baseline; }
+  #drills li + li { border-top: 1px solid var(--line); }
+  #drills b { font-size: 1.7rem; }
+  #drills button:hover b { color: var(--yellow); }
+  #drills span { color: var(--dim); }
+  #drills output { white-space: nowrap; }
+  #play .actions { margin-top: auto; }
+
+  label, legend { display: block; margin-bottom: .35rem; }
+  .field input, select { width: 100%; background: var(--ink); border: 1px solid #5d7079; padding: .55rem .7rem; user-select: text; }
+  select { font: inherit; color: inherit; cursor: pointer; }
+  .field input[aria-invalid=true] { border-color: var(--bad); }
+  #sens { font-size: 1.9rem; font-weight: 600; }
+  .note { color: var(--dim); font-size: .92rem; margin-top: .35rem; }
+  .bad { color: var(--bad); }
+  .bad:empty, .note:empty { display: none; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: end; }
+  #aim { display: grid; grid-template-columns: 1fr 5.4rem; gap: 1rem; align-items: end; }
+  #swatch { height: 5.4rem; background: #7d9094; overflow: hidden; display: grid; place-content: center; }
+  fieldset { border: 0; padding: 0; }
+  .choice { display: flex; border: 1px solid #5d7079; }
+  .choice label { flex: 1; margin: 0; text-align: center; cursor: pointer; padding: .5rem .3rem; position: relative; }
+  .choice input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .choice label:hover { background: #26343b; }
+  .choice label:has(:checked) { background: var(--paper); color: var(--ink); }
+  .choice label:has(:focus-visible) { outline: 2px solid var(--yellow); outline-offset: 2px; }
+  .check { display: flex; gap: .6rem; align-items: center; margin: 0; cursor: pointer; }
+  .check input { width: 1.2rem; height: 1.2rem; accent-color: var(--yellow); }
+
+  .sheet {
+    position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(34rem, 94vw); max-height: 94vh; overflow: auto;
+    background: #151e22; padding: 2.2rem 2.4rem; display: grid; gap: 1.3rem;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: .8rem; align-items: stretch; }
+  .actions .main { flex: 1; }
+  #points { font-size: 6rem; line-height: .9; }
+  #versus { font-size: 1.2rem; }
+  table { border-collapse: collapse; width: 100%; font-size: 1.1rem; }
+  th { font-weight: 400; color: var(--dim); text-align: left; }
+  th, td { padding: .4rem .8rem .4rem 0; border-top: 1px solid var(--line); }
+  td:last-child { text-align: right; padding-right: 0; color: var(--dim); }
+  #tip { font-size: 1.2rem; }
+  #tip:empty { display: none; }
+  #analysis { width: min(78rem, 94vw); grid-template-columns: repeat(auto-fit, minmax(min(30rem, 100%), 1fr)); gap: 2rem 3.5rem; }
+  #analysis h2 { font-size: 1.25rem; font-weight: 400; color: var(--dim); margin-bottom: .5rem; }
+  #analysis > div { display: flex; flex-direction: column; gap: 2rem; }
+  #verdict { font-size: 2.6rem; font-stretch: 75%; font-weight: 600; line-height: 1.05; margin-bottom: .4rem; }
+  h3 { font-size: 1.25rem; font-weight: 600; }
+  #findings { list-style: none; padding: 0; }
+  #findings li { display: grid; grid-template-columns: 1fr auto; gap: 0 1.5rem; padding: .9rem 0; border-top: 1px solid var(--line); }
+  #findings p { max-width: 60ch; grid-column: 1; }
+  #findings button { grid-area: 1 / 2 / 3; align-self: center; }
+  #progress td, #progress th:not(:first-child) { text-align: right; color: var(--paper); }
+  #progress tr > :last-child { padding-right: 0; }
+  #progress tr:first-child th { color: var(--dim); border: 0; }
+  #history { width: 100%; height: auto; display: block; }
+  #history polyline { fill: none; stroke: var(--dim); stroke-width: 2; stroke-linejoin: round; }
+  #history circle { fill: var(--yellow); stroke: var(--ink); stroke-width: 2; }
+</style>
+
+<canvas id="view"></canvas>
+<div id="hurt" hidden></div>
+<canvas id="cross" hidden></canvas>
+<div id="say" role="status"></div>
+<div id="ammo" hidden></div>
+<div id="hud" hidden><span id="tally"></span><span id="time"></span><span id="accuracy"></span></div>
+
+<main id="menu">
+  <section id="play">
+    <h1>Distorted's Aim Trainer</h1>
+    <button id="warmup" class="main">Start warm-up <small>All six drills, one minute each</small></button>
+    <ul id="drills"></ul>
+    <p id="tab-note" class="note">Use Chrome or Edge with your mouse at 1000 or 2000 Hz. Install this page as an app from the browser menu and press F11: in a tab, Ctrl+W closes the trainer mid-drill.</p>
+    <div class="actions">
+      <button id="analyse" class="plain">Analyse my aim</button>
+      <button id="quit" class="plain">Quit</button>
+    </div>
+  </section>
+
+  <section id="setup" aria-label="Settings">
+    <p id="warn" class="bad" role="alert"></p>
+    <div class="pair field">
+      <div><label for="sens">Valorant sensitivity</label><input id="sens" inputmode="decimal" autocomplete="off"></div>
+      <div><label for="dpi">Mouse DPI</label><input id="dpi" inputmode="numeric" autocomplete="off"></div>
+      <p id="distance" class="note" style="grid-column: 1 / -1; margin-top: -.6rem"></p>
+    </div>
+    <div>
+      <div id="aim" class="field">
+        <div><label for="code">Valorant crosshair code</label><input id="code" placeholder="Paste to use yours" spellcheck="false" autocomplete="off"></div>
+        <div id="swatch"><canvas id="preview" role="img" aria-label="Crosshair preview"></canvas></div>
+      </div>
+      <p id="code-note" class="note bad" role="alert"></p>
+    </div>
+    <fieldset>
+      <legend>Movement</legend>
+      <div class="choice">
+        <label><input type="radio" name="moving" value="0">Standing still</label>
+        <label><input type="radio" name="moving" value="1">Moving</label>
+      </div>
+    </fieldset>
+    <div>
+      <label for="gun">Gun</label>
+      <select id="gun"></select>
+      <p id="gun-note" class="note"></p>
+    </div>
+    <fieldset>
+      <legend>Level</legend>
+      <div class="choice">
+        <label><input type="radio" name="level" value="0">Easy</label>
+        <label><input type="radio" name="level" value="1">Medium</label>
+        <label><input type="radio" name="level" value="2">Hard</label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Drill length</legend>
+      <div class="choice">
+        <label><input type="radio" name="timed" value="1">60 seconds</label>
+        <label><input type="radio" name="timed" value="0">Unlimited</label>
+      </div>
+    </fieldset>
+    <div class="pair">
+      <label class="check"><input type="checkbox" id="sound">Sound</label>
+      <label class="check" id="endless-row"><input type="checkbox" id="endless">Infinite bullets</label>
+    </div>
+    <p id="keys" class="note"></p>
+  </section>
+</main>
+
+<section id="pause" class="sheet" hidden>
+  <h2>Paused</h2>
+  <div class="actions">
+    <button id="resume" class="main">Resume</button>
+    <button id="restart" class="plain">Restart</button>
+    <button id="end" class="plain">End</button>
+  </div>
+</section>
+
+<section id="result" class="sheet" hidden>
+  <h2 id="result-title"></h2>
+  <div><div id="points"></div><p id="versus"></p></div>
+  <table id="stats"></table>
+  <div><svg id="history" viewBox="0 0 400 90" role="img"></svg><p id="history-note" class="note"></p></div>
+  <p id="tip"></p>
+  <div class="actions">
+    <button id="again" class="main">Again</button>
+    <button class="plain save"></button>
+    <button class="plain prompt"></button>
+    <button id="to-menu" class="plain">Menu</button>
+  </div>
+</section>
+
+<section id="analysis" class="sheet" hidden>
+  <div>
+    <div>
+      <h2>Your sensitivity</h2>
+      <p id="verdict"></p>
+      <p id="reason"></p>
+      <p id="range" class="note"></p>
+    </div>
+    <div>
+      <h2 id="progress-title"></h2>
+      <table id="progress"></table>
+    </div>
+    <div class="actions" style="margin-top: auto">
+      <button id="leave" class="plain">Back</button>
+      <button class="plain save"></button>
+      <button class="plain prompt"></button>
+    </div>
+  </div>
+  <div>
+    <div>
+      <h2>Work on this next</h2>
+      <ul id="findings"></ul>
+    </div>
+  </div>
+</section>
+
+<script src="aim.js"></script>
+<script src="render.js"></script>
+<script src="game.js"></script>
+</html>
