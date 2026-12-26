@@ -12,6 +12,13 @@ near((a.cm360(0.28, 1600) / 2.54) * 1600 * 0.28 * 0.07, 360); // that distance r
 near((2 * Math.atan(1 / a.ZOOM_X)) / a.RAD, 103);
 near((2 * Math.atan(1 / a.ZOOM_Y)) / a.RAD, 70.53, 0.01);
 
+// On screen or not decides whether a flash blinds you: 51.5 degrees to the side, 35.3 up, and never behind.
+const at = (yaw, pitch) => a.forward(yaw * a.RAD, pitch * a.RAD);
+for (const look of [0, 200]) {
+  const sees = (yaw, pitch) => a.onScreen(at(look + yaw, pitch), look * a.RAD, 0);
+  assert.deepEqual([sees(0, 0), sees(51.4, 0), sees(-51.6, 0), sees(0, 35.2), sees(0, -35.4), sees(180, 0)], [true, true, false, true, false, false]);
+}
+
 // Hits: the edge of a ball is the edge of the hitbox, and cover stops the bullet first.
 const edge = Math.asin(0.13 / 10);
 assert(a.rayBall(a.forward(edge * 0.99, 0), [0, 0, -10], 0.13) < 10);

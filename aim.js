@@ -16,6 +16,14 @@ const forward = (yaw, pitch) => [
   -Math.cos(yaw) * Math.cos(pitch),
 ];
 
+// Is a point at c (relative to the eye) on screen for this aim?
+function onScreen(c, yaw, pitch) {
+  const f = forward(yaw, pitch), ahead = c[0] * f[0] + c[1] * f[1] + c[2] * f[2];
+  const side = c[0] * Math.cos(yaw) + c[2] * Math.sin(yaw);
+  const up = c[1] * Math.cos(pitch) + (c[2] * Math.cos(yaw) - c[0] * Math.sin(yaw)) * f[1];
+  return Math.abs(side) * ZOOM_X < ahead && Math.abs(up) * ZOOM_Y < ahead;
+}
+
 // Distance along dir to an ellipsoid (rx wide and deep, ry tall) centred at c relative to the eye.
 function rayBall(dir, c, rx, ry = rx) {
   const d = [dir[0] / rx, dir[1] / ry, dir[2] / rx];
@@ -116,6 +124,8 @@ const accuracy = (r) => (r.track ? r.on / Math.max(r.t, 1e-9) : r.landed / Math.
 const score = (r) => Math.round(r.track ? 1000 * accuracy(r) : 10 * r.hits * accuracy(r));
 
 function tip(r) {
+  const own = r.drill?.tip?.(r);
+  if (own) return own;
   const acc = accuracy(r), misses = r.shots - r.landed;
   const harder = r.level < 2 ? ' Try the next level up.' : '';
   if (r.track) {
@@ -126,7 +136,7 @@ function tip(r) {
   if (r.shots + r.died < 5) return '';
   if (r.ran > 0.2 * r.shots) return `${r.ran} of ${r.shots} shots left while you were moving. Let go of the key, then click.`;
   if (r.spread > 2 && r.spread >= misses / 2) return 'You were on target but the bullets strayed. Leave a short gap between taps.';
-  if (r.died > 0.3 * (r.hits + r.died)) return 'Rest your crosshair at head height, just off a cover edge, before anyone peeks.';
+  if (r.died > 0.3 * (r.hits + r.died)) return r.drill?.advice ?? 'Rest your crosshair at head height, just off a cover edge, before anyone peeks.';
   if (r.body > 2 && r.body >= (r.gun ? r.landed : misses) / 2) return 'Too many shots hit the body. Keep your crosshair at head height.';
   if (acc < 0.8) {
     if (r.long > 2 && r.long > 2 * r.short) return 'You are flicking past the target. Stop slightly early, then correct.';
@@ -180,7 +190,8 @@ function findings(log) {
     if (share > limit) found.push({ weight: (share - limit) / (1 - limit), drill, title, why, fix });
   };
 
-  const armed = runs.filter((r) => r.gun && r.shots), armedShots = total(armed, 'shots');
+  // At Hallway distances even a careful first bullet strays, so it says nothing about tapping too fast.
+  const armed = runs.filter((r) => r.gun && r.shots && r.drill !== 'hallway'), armedShots = total(armed, 'shots');
   if (armedShots >= 40) {
     const ran = total(armed, 'ran') / armedShots, strayed = total(armed, 'spread') / armedShots;
     check(ran, 0.12, 'flick', 'Stop before you shoot', `${percent(ran)} of your gun shots left while you were still moving.`, 'Let go of the key, or tap the opposite one, then click. Accuracy is back in about a tenth of a second.');
@@ -212,5 +223,5 @@ function findings(log) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { RAD, ZOOM_X, ZOOM_Y, turn, cm360, forward, rayBall, rayBox, parseCrosshair, accuracy, score, tip, GUNS, heat, damageAt, moveError, flickGain, judgeSens, findings };
+  module.exports = { RAD, ZOOM_X, ZOOM_Y, turn, cm360, forward, onScreen, rayBall, rayBox, parseCrosshair, accuracy, score, tip, GUNS, heat, damageAt, moveError, flickGain, judgeSens, findings };
 }

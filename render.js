@@ -2,7 +2,7 @@
 // Draws the range with WebGL2: every object is an instance of a ball, a box or a target dummy.
 
 const EYE = [0, 1.6, 0]; // moves when the player does
-const ROOM = { x: 18, floor: 0, top: 7, back: -32, front: 4 };
+const ROOM = { x: 18, floor: 0, top: 7, back: -32, front: 4 }; // some drills move the back and front walls
 
 const view = document.getElementById('view');
 const gl = view.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
@@ -128,7 +128,7 @@ function putRoom() {
   put('box', 0, top / 2, front + 0.05, 2 * x, top, 0.1, wall, WALL);
   put('box', -x - 0.05, top / 2, mid, 0.1, top, deep, wall, WALL);
   put('box', x + 0.05, top / 2, mid, 0.1, top, deep, wall, WALL);
-  for (let z = -4; z > back; z -= 7) put('box', 0, top - 0.03, z, 22, 0.05, 0.35, [0.95, 0.97, 0.94], FLAT);
+  for (let z = front - 8; z > back; z -= 7) put('box', 0, top - 0.03, z, 22, 0.05, 0.35, [0.95, 0.97, 0.94], FLAT);
   for (const z of [-10, -20]) put('box', 0, 0.004, z, 2 * x, 0.004, 0.08, [0.62, 0.68, 0.68], FLAT);
 }
 

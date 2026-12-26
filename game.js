@@ -18,7 +18,7 @@ const SECONDS = 60;
 const LEVELS = ['Easy', 'Medium', 'Hard'];
 const CROSSHAIR = '0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0';
 
-const settings = { sens: 0.28, dpi: 800, code: '', level: 1, timed: true, sound: true, moving: false, gun: '', endless: true, ...load('settings', {}) };
+const settings = { sens: 0.28, dpi: 800, code: '', level: 1, timed: true, sound: true, moving: false, gun: '', endless: true, tab: 0, ...load('settings', {}) };
 const runs = load('runs', {}); // { "flick1": [score, score, ...] } per setup (see keyOf), oldest first
 const log = load('log', []); // details of the last 500 runs, for the analysis
 
@@ -31,6 +31,40 @@ const keyOf = (drill, { level, moving, gun, endless }) => drill.id + level + (mo
 const place = (yaw, dist, more) => ({
   yaw, x: dist * Math.sin(yaw * RAD), y: EYE[1], z: -dist * Math.cos(yaw * RAD), r: HEAD, bot: true, ...more,
 });
+
+const coin = () => (Math.random() < 0.5 ? -1 : 1);
+const threeCovers = () => {
+  const z = -[9, 13, 18][S.level];
+  return [-1, 0, 1].map((side) => ({ x: side * z * 0.42, y: 1.15, z, half: [0.8, 1.15, 0.2] }));
+};
+// An enemy waiting behind a cover, about to come out on one side of it.
+const hider = (cover = S.covers[Math.floor(Math.random() * S.covers.length)], side = coin()) => ({
+  x: cover.x, y: EYE[1], z: cover.z - 0.7, r: HEAD, bot: true, side, cover, wait: pick(0.4, 1.6), seen: 0,
+});
+// Where your sight line past that side of the cover meets the enemy's lane, wherever you are standing.
+const edge = (t) => {
+  const { x, z, half } = t.cover, corner = x + t.side * half[0] - EYE[0];
+  return EYE[0] + (EYE[2] - t.z) * t.side * Math.max(...[-1, 1].map((k) => (t.side * corner) / (EYE[2] - z - k * half[2])));
+};
+const tuck = (t) => void (t.x = edge(t) - t.side * 0.8);
+// Swings out of cover and shoots you after having you in sight for `limit` seconds.
+function swing(t, dt, i, limit) {
+  const out = edge(t), go = out + t.side * 0.6 - t.x;
+  t.x += Math.sign(go) * Math.min(Math.abs(go), RUN * dt);
+  if ((t.x - out) * t.side < -t.r) return;
+  if (!t.seen) S.since = S.t;
+  if ((t.seen += dt) > limit) lose(t, i);
+}
+// The enemy won this one: shot you first, or got away in the drills that name it in `lost`.
+function lose(t, i) {
+  t.lost = true;
+  S.died++;
+  if (S.drill.lost) say(S.drill.lost);
+  else S.hurt = 0.25;
+  play('died');
+  note('died', t.id);
+  newTarget(t, i);
+}
 
 const DRILLS = [
   {
@@ -92,32 +126,16 @@ const DRILLS = [
   },
   {
     id: 'peek', name: 'Peek', about: 'Enemies swing from cover. Shoot first.',
-    covers: () => {
-      const z = -[9, 13, 18][S.level];
-      return [-1, 0, 1].map((side) => ({ x: side * z * 0.42, y: 1.15, z, half: [0.8, 1.15, 0.2] }));
-    },
-    spawn() {
-      const cover = S.covers[Math.floor(Math.random() * 3)], side = Math.random() < 0.5 ? -1 : 1;
-      return { x: cover.x, y: EYE[1], z: cover.z - 0.7, r: HEAD, bot: true, side, cover, wait: pick(0.4, 1.6), seen: 0 };
-    },
+    covers: threeCovers,
+    spawn: () => hider(),
     move(t, dt, i) {
-      // Where your sight line past a point on the cover meets the bot's lane, wherever you are standing.
-      const behind = (x) => EYE[0] + ((x - EYE[0]) * (t.z - EYE[2])) / (t.cover.z - EYE[2]);
-      if ((t.wait -= dt) > 0) return void (t.x = behind(t.cover.x));
-      const edge = behind(t.cover.x + t.side * 0.8), go = edge + t.side * 0.6 - t.x;
-      t.x += Math.sign(go) * Math.min(Math.abs(go), RUN * dt);
-      if ((t.x - edge) * t.side < -t.r) return;
-      if (!t.seen) S.since = S.t;
-      if ((t.seen += dt) > [1.3, 0.9, 0.65][S.level]) {
-        S.died++;
-        S.hurt = 0.25;
-        play('died');
-        note('died', t.id);
-        newTarget(t, i);
-      }
+      if ((t.wait -= dt) > 0) return tuck(t);
+      swing(t, dt, i, [1.3, 0.9, 0.65][S.level]);
     },
   },
 ];
+const BASICS = DRILLS.length; // the warm-up plays these
+DRILLS.push(...SITUATIONS);
 
 // ---------------------------------------------------------------- state
 
@@ -129,23 +147,41 @@ let raw = true; // false if Edge could not give unaccelerated mouse counts
 let effects = [], marks = [];
 
 const rel = (o) => [o.x - EYE[0], o.y - EYE[1], o.z - EYE[2]];
+const setRoom = (room) => Object.assign(ROOM, { back: -32, front: 4 }, room);
+// Shows a short message during a run.
+const say = (text, secs = 0.7) => {
+  if ($('say').textContent !== text) $('say').textContent = text;
+  S.told = S.t + secs;
+};
+// Can you see this point, with no cover or smoke in the way?
+function clear(o) {
+  const to = rel(o), far = Math.hypot(...to), dir = to.map((v) => v / far);
+  return S.covers.every((c) => rayBox(dir, rel(c), c.half) > far) && S.smokes.every((s) => rayBall(dir, rel(s), s.r) > far);
+}
 
 function start(drill, inWarmup = false) {
   if (!inWarmup) warmup = null;
   S = {
     drill, track: drill.track, level: settings.level, limit: settings.timed || inWarmup ? SECONDS : Infinity,
-    t: inWarmup ? -4 : -2, since: 0, from: [0, 0], targets: [], covers: [], hurt: 0,
+    t: inWarmup ? -4 : -2, since: 0, from: [0, 0], targets: [], covers: [], smokes: [], hurt: 0, blind: 0,
     shots: 0, landed: 0, heads: 0, hits: 0, died: 0, body: 0, long: 0, short: 0, spread: 0, ran: 0, ms: 0, on: 0,
     moving: settings.moving, vx: 0, vz: 0, path: [], flicks: [],
     gun: drill.track ? '' : settings.gun, endless: settings.endless, heat: 0, fired: -9, ready: 0, reloaded: 0,
+    baited: 0, won: 0, dodged: 0, caught: {},
   };
   S.ammo = GUNS[S.gun]?.mag;
-  tape = { began: performance.now(), ids: 0, lastMouse: 0, lastFrame: 0, events: [], mouse: [], player: [], paths: {} };
+  tape = { began: performance.now(), ids: 0, lastMouse: 0, lastFrame: 0, frames: 0, events: [], mouse: [], player: [], paths: {} };
   EYE[0] = EYE[2] = 0;
   S.covers = drill.covers?.() ?? [];
+  S.smokes = drill.smokes ?? [];
+  setRoom(drill.room);
   yaw = pitch = 0;
   effects = [];
   marks = [];
+  if (settings.sound && !audio) {
+    audio = new AudioContext({ latencyHint: 'interactive' });
+    new PannerNode(audio, { panningModel: 'HRTF' }); // loads the 3D sound data before the first sound needs it
+  }
   resume();
 }
 
@@ -179,15 +215,18 @@ async function lock(tries = 10) {
 
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement) {
-    if (mode === 'starting') show('play');
-    else document.exitPointerLock();
+    if (mode !== 'starting') return document.exitPointerLock();
+    show('play');
+    // A window shrinks the picture, so the same hand movement covers less of the screen than in Valorant.
+    // This has to come after the mouse lock: going full screen uses up the click that allows both.
+    if (!matchMedia('(display-mode: fullscreen)').matches) document.documentElement.requestFullscreen().catch(() => {});
   } else if (mode === 'play') show('pause');
 });
 
 function show(next) {
   mode = next;
   for (const id of ['menu', 'pause', 'result', 'analysis']) $(id).hidden = id !== next;
-  $('hud').hidden = $('cross').hidden = next !== 'play';
+  $('hud').hidden = $('cross').hidden = $('flash').hidden = next !== 'play';
   $('ammo').hidden = next !== 'play' || !S.gun;
   held.clear();
   if (next === 'pause') note('pause');
@@ -205,12 +244,15 @@ Times are ms from the start of the run, on one clock. The countdown is included:
 mouse: flat list of [ms since previous report, counts right, counts down] for every raw mouse report. Aim starts at yaw 0, pitch 0
 and turns sens * 0.07 degrees per count (yaw + is right, pitch + is up). No report means the mouse was not moving.
 events: ["spawn", t, id, x, y, z, radius, "bot" or "ball"], ["shot", t, yaw, pitch, result, target id, degrees of spread added by moving],
-["died", t, id] (a peeking bot shot the player first), ["pause", t], ["resume", t]. A shot's yaw and pitch are the aim, before any bullet spread.
-Results: head (also any hit on a ball), body, miss, or strayed (aim was on target, but gun spread sent the bullet wide).
+["died", t, id] (the target won: it shot the player first, finished defusing or got across), ["early", t] (a click ignored because the gun could not fire again yet),
+["slow", t, ms] (a frame that took over 20 ms), ["flash", t, agent, x, y, z, 1 if it blinded the player or 0 if dodged], ["pause", t], ["resume", t].
+A shot's yaw and pitch are the aim, before any bullet spread. Results: head (also any hit on a ball), body, miss, bait (shot at a fake peek),
+or strayed (aim was on target, but gun spread sent the bullet wide). goal says what the drill asks for.
 Positions are metres, x right, y up, -z forward. The eye is at 0, 1.6, 0 unless player moves it. radius is the head's or ball's.
-paths: for moving targets, id: flat [t, x mm, y mm]. player: flat [t, x mm, z mm] in moving mode. covers: boxes with a centre and half sizes.
+paths: for moving targets, id: flat [t, x mm, y mm, z mm]. player: flat [t, x mm, z mm] in moving mode. covers: boxes with a centre and half sizes.
+smokes: balls that block sight but not bullets.
 Summary fields: level 0 to 2, hits are kills, landed includes hits that did not kill, ms is total time to kill, on is seconds on the ball in track,
-flicks are [degrees needed, share of it covered by the first movement].`;
+flicks are [degrees needed, share of it covered by the first movement], picture is the size in pixels, fps the average frames a second.`;
 
 const PROMPT = `This is a recording from a Valorant aim trainer. Analyse it with code instead of reading it line by line. The "about" text in the file explains the format.
 First check that the aim rebuilt from the mouse data matches my recorded shots.
@@ -239,7 +281,7 @@ function tapeFrame(now) {
   if (t - tape.lastFrame < 8) return;
   tape.lastFrame = t;
   if (S.moving) tape.player.push(t, mm(EYE[0]), mm(EYE[2]));
-  if (S.drill.move) for (const o of S.targets) (tape.paths[o.id] ??= []).push(t, mm(o.x), mm(o.y));
+  if (S.drill.move) for (const o of S.targets) (tape.paths[o.id] ??= []).push(t, mm(o.x), mm(o.y), mm(o.z));
 }
 
 // Edge hands over mouse movement once per frame; the coalesced list holds every report behind it.
@@ -285,6 +327,7 @@ for (const button of document.querySelectorAll('.prompt')) button.onclick = () =
 function step(dt) {
   S.t += dt;
   S.hurt -= dt;
+  S.blind -= dt;
   if (S.moving) walk(dt);
   if (S.t < 0) {
     $('say').textContent = S.t < -2 ? `${S.drill.name}. ${S.drill.about}` : Math.ceil(-S.t);
@@ -293,6 +336,10 @@ function step(dt) {
   if (!S.targets.length) {
     $('say').textContent = '';
     for (let i = 0; i < (S.drill.count ?? 1); i++) newTarget();
+  }
+  if (S.t > S.told) {
+    S.told = undefined;
+    $('say').textContent = '';
   }
   S.targets.forEach((t, i) => S.drill.move?.(t, dt, i));
   if (S.t >= S.limit) finish();
@@ -329,14 +376,16 @@ function trace(dir) {
   for (const c of S.covers) met.stop = Math.min(met.stop, rayBox(dir, rel(c), c.half));
   for (const t of S.targets) {
     const head = rayBall(dir, rel(t), t.r);
-    const body = t.bot ? rayBall(dir, rel({ ...t, y: 1.05 }), 0.25, 0.4) : Infinity;
+    const { k = 1, base = 0 } = t; // k is the share of standing height, base the height of the ground under it
+    const body = t.bot ? rayBall(dir, rel({ ...t, y: base + 1.05 * k }), 0.25, 0.4 * k) : Infinity;
     if (Math.min(head, body) < met.stop) Object.assign(met, { part: head < Infinity ? 'head' : 'body', target: t, stop: Math.min(head, body) });
   }
   return met;
 }
 
 function shoot(clicked) {
-  if (S.t < 0 || S.track || S.t < S.ready) return;
+  if (S.t < 0 || S.track) return;
+  if (S.t < S.ready) return void note('early');
   const gun = GUNS[S.gun];
   let dir = forward(yaw, pitch), aim = null, moved = 0;
   if (gun) {
@@ -354,14 +403,18 @@ function shoot(clicked) {
   }
   S.shots++;
 
-  const { part, target: t, stop } = trace(dir);
+  const foul = S.drill.foul?.();
+  const { part, target: t, stop } = foul ? { part: '', target: null, stop: Infinity } : trace(dir);
   if (part === 'body') S.body++;
-  tape.events.push(['shot', sinceStart(clicked), +(yaw / RAD).toFixed(3), +(pitch / RAD).toFixed(3), part || (aim?.part ? 'strayed' : 'miss'), t?.id ?? null, +moved.toFixed(2)]);
+  tape.events.push(['shot', sinceStart(clicked), +(yaw / RAD).toFixed(3), +(pitch / RAD).toFixed(3), foul ? 'bait' : part || (aim?.part ? 'strayed' : 'miss'), t?.id ?? null, +moved.toFixed(2)]);
   // Without a gun only heads count. With one, bots have 150 health and take the gun's real damage.
   const damage = !part ? 0 : gun && t.bot ? damageAt(gun, stop, part) : part === 'head' ? HEALTH : 0;
   if (!damage) {
-    if (aim?.part) S.spread++;
-    else if (!part && S.drill.still) judgeFlick();
+    if (foul) say(foul);
+    else if (aim?.part) {
+      S.spread++;
+      say('On target, but the bullet strayed');
+    } else if (!part && S.drill.still) judgeFlick();
     if (!part) mark(dir, stop);
     return play('miss');
   }
@@ -431,24 +484,46 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('wheel', (e) => e.ctrlKey && e.preventDefault(), { passive: false });
 
 let audio;
-function play(name) {
+// [wave, start pitch, end pitch, seconds, volume]; for noise, pitch is the playback speed.
+const SOUNDS = {
+  hit: ['triangle', 1500, 950, 0.09, 0.25],
+  hurt: ['triangle', 520, 400, 0.06, 0.2],
+  miss: ['sine', 170, 90, 0.06, 0.18],
+  died: ['sawtooth', 130, 50, 0.22, 0.14],
+  step: ['noise', 0.35, 0.12, 0.11, 0.9],
+  tick: ['square', 1250, 1250, 0.04, 0.05],
+  pop: ['noise', 1, 0.4, 0.25, 0.35],
+  Breach: ['sawtooth', 70, 240, 0.45, 0.3],
+  Vyse: ['triangle', 2600, 700, 0.35, 0.3],
+  Phoenix: ['noise', 0.15, 0.6, 0.4, 0.6],
+  Yoru: ['sine', 1900, 900, 0.3, 0.3],
+  'KAY/O': ['square', 700, 980, 0.18, 0.12],
+};
+// at is where the sound comes from; without it, it plays in both ears.
+function play(name, at) {
   if (!settings.sound) return;
-  audio ??= new AudioContext({ latencyHint: 'interactive' });
-  const [type, from, to, length, volume] = {
-    hit: ['triangle', 1500, 950, 0.09, 0.25],
-    hurt: ['triangle', 520, 400, 0.06, 0.2],
-    miss: ['sine', 170, 90, 0.06, 0.18],
-    died: ['sawtooth', 130, 50, 0.22, 0.14],
-  }[name];
-  const osc = audio.createOscillator(), gain = audio.createGain(), now = audio.currentTime;
-  osc.type = type;
-  osc.frequency.setValueAtTime(from, now);
-  osc.frequency.exponentialRampToValueAtTime(to, now + length);
+  const [wave, from, to, length, volume] = SOUNDS[name], now = audio.currentTime, gain = audio.createGain();
+  let source, pitch;
+  if (wave === 'noise') {
+    const buffer = audio.createBuffer(1, audio.sampleRate * length, audio.sampleRate);
+    buffer.getChannelData(0).forEach((_, i, samples) => { samples[i] = pick(-1, 1); });
+    source = new AudioBufferSourceNode(audio, { buffer });
+    pitch = source.playbackRate;
+  } else {
+    source = new OscillatorNode(audio, { type: wave });
+    pitch = source.frequency;
+  }
+  pitch.setValueAtTime(from, now);
+  pitch.exponentialRampToValueAtTime(to, now + length);
   gain.gain.setValueAtTime(volume, now);
   gain.gain.exponentialRampToValueAtTime(0.001, now + length);
-  osc.connect(gain).connect(audio.destination);
-  osc.start(now);
-  osc.stop(now + length);
+  source.connect(gain);
+  if (at) {
+    const [x, y, z] = rel(at), c = Math.cos(yaw), n = Math.sin(yaw);
+    gain.connect(new PannerNode(audio, { panningModel: 'HRTF', rolloffFactor: 0, positionX: x * c + z * n, positionY: y, positionZ: z * c - x * n })).connect(audio.destination);
+  } else gain.connect(audio.destination);
+  source.start(now);
+  source.stop(now + length);
 }
 
 // ---------------------------------------------------------------- results
@@ -467,8 +542,8 @@ function finish() {
       secs: Math.round(S.t), score: points, shots, landed, heads, hits, died, body, long, short, spread, ran,
       ms: Math.round(S.ms), on: +on.toFixed(1), flicks,
     };
-    const { events, mouse, player, paths } = tape;
-    tapes.push({ ...entry, covers: S.covers, events, mouse, player, paths });
+    const { events, mouse, player, paths, frames } = tape;
+    tapes.push({ ...entry, picture: [view.width, view.height], fps: Math.round(frames / S.t), goal: S.drill.about, covers: S.covers, smokes: S.smokes, events, mouse, player, paths });
     tapes.splice(0, tapes.length - 30);
     log.push(entry);
     log.splice(0, log.length - 500);
@@ -478,7 +553,7 @@ function finish() {
 
   if (warmup) {
     warmup.push(result);
-    if (warmup.length < DRILLS.length) return start(DRILLS[warmup.length], true);
+    if (warmup.length < BASICS) return start(DRILLS[warmup.length], true);
   }
   show('result');
   offerTapes();
@@ -506,7 +581,8 @@ function showResult({ points, best, isBest, drill }, history) {
     ['Misses', misses, why],
     ...(S.gun ? [['Headshots', S.landed ? Math.round((S.heads / S.landed) * 100) + '%' : 'none', S.gun]] : []),
     ...(S.gun && S.moving ? [['Shot while moving', S.ran]] : []),
-    ...(S.covers.length ? [['Times shot', S.died]] : []),
+    ...(S.covers.length || S.died ? [[S.drill.lost ?? 'Times shot', S.died]] : []),
+    ...(S.drill.rows?.(S) ?? []),
   ]);
   $('tip').textContent = tip(S);
   drawHistory(history.slice(-20));
@@ -568,7 +644,7 @@ function showAnalysis() {
 
   const mean = (list) => Math.round(list.reduce((a, b) => a + b, 0) / list.length);
   $('progress-title').textContent = `Scores, ${setupName(settings)}`;
-  $('progress').innerHTML = '<tr><th scope="col">Drill<th scope="col">Runs<th scope="col">Best<th scope="col">Last 5<th scope="col">5 before' + DRILLS.map((d) => {
+  $('progress').innerHTML = '<tr><th scope="col">Drill<th scope="col">Runs<th scope="col">Best<th scope="col">Last 5<th scope="col">5 before' + DRILLS.filter((d, i) => i < BASICS || runs[keyOf(d, settings)]).map((d) => {
     const past = runs[keyOf(d, settings)] ?? [], before = past.slice(-10, -5);
     return `<tr><th scope="row">${d.name}<td>${past.length}<td>${past.length ? Math.max(...past) : ''}<td>${past.length ? mean(past.slice(-5)) : ''}<td>${before.length ? mean(before) : ''}`;
   }).join('');
@@ -595,6 +671,9 @@ $('end').onclick = () => (S.limit === Infinity && S.t > 0 ? finish() : show('men
 
 function fillMenu() {
   EYE[0] = EYE[2] = 0;
+  setRoom();
+  $('warmup').hidden = !!settings.tab;
+  document.querySelectorAll('#drills li').forEach((el, i) => { el.hidden = i >= BASICS !== !!settings.tab; });
   document.querySelectorAll('#drills output').forEach((el, i) => {
     const past = runs[keyOf(DRILLS[i], settings)];
     el.textContent = past ? `Best ${Math.max(...past)}` : '';
@@ -662,6 +741,7 @@ $('code').addEventListener('input', () => {
 });
 
 for (const [name, get, set] of [
+  ['tab', () => +settings.tab, (v) => (settings.tab = +v)],
   ['level', () => settings.level, (v) => (settings.level = +v)],
   ['timed', () => +settings.timed, (v) => (settings.timed = v === '1')],
   ['moving', () => +settings.moving, (v) => (settings.moving = v === '1')],
@@ -688,8 +768,9 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function putTarget(t) {
   put('ball', t.x, t.y, t.z, t.r, t.r, t.r, t.on ? WHITE : YELLOW);
   if (!t.bot) return;
-  put('dummy', t.x, 0, t.z, 1, 1, 0.8, DARK);
-  put('ball', t.x, 0.006, t.z, 0.42, 0.002, 0.42, SHADE, FLAT);
+  const { k = 1, base = 0 } = t;
+  put('dummy', t.x, base, t.z, 1, k, 0.8, DARK);
+  put('ball', t.x, base + 0.006, t.z, 0.42, 0.002, 0.42, SHADE, FLAT);
 }
 
 function drawHud() {
@@ -701,6 +782,8 @@ function drawHud() {
   };
   for (const id in texts) if ($(id).textContent !== texts[id]) $(id).textContent = texts[id];
   $('hurt').hidden = S.hurt <= 0;
+  const white = Math.min(1, Math.max(0, S.blind)).toFixed(2); // the last second of a flash fades out, as in Valorant
+  if ($('flash').style.opacity !== white) $('flash').style.opacity = white;
   const ammo = S.t < S.reloaded ? 'Reloading' : S.endless ? `${S.gun} ∞` : `${S.gun} ${S.ammo}/${GUNS[S.gun]?.mag}`;
   if ($('ammo').textContent !== ammo) $('ammo').textContent = ammo;
 }
@@ -711,6 +794,8 @@ function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   if (mode === 'play') {
+    if (S.targets.length) tape.frames++;
+    if (dt > 0.02) note('slow', Math.round(dt * 1000));
     step(dt);
     drawHud();
     tapeFrame(now);
@@ -722,6 +807,7 @@ function frame(now) {
   }
   S.targets.forEach(putTarget);
   for (const c of S.covers) put('box', c.x, c.y, c.z, ...c.half.map((h) => 2 * h), CONCRETE);
+  S.drill.show?.();
   for (const m of marks) put('ball', ...m.at, m.r, m.r, m.r, DARK, FLAT);
   effects = effects.filter((e) => (e.life -= dt) > 0);
   for (const e of effects) {

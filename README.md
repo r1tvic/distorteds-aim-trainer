@@ -4,7 +4,7 @@ A quick Valorant aim trainer that runs in the browser and uses your exact Valora
 
 **Play: https://r1tvic.github.io/distorteds-aim-trainer/**
 
-1. Open the link in Chrome or Edge on a computer. For the best feel, install it as an app from the browser menu and press F11.
+1. Open the link in Chrome or Edge on a computer. Drills switch to full screen by themselves; Esc pauses and leaves it.
 2. Type in your Valorant sensitivity and mouse DPI, and paste your crosshair code.
 3. Set your mouse to 1000 or 2000 Hz while you play. At 8000 Hz the browser falls behind.
 
